@@ -21,7 +21,7 @@ LANGUAGES = {
 }
 
 STT_LANGUAGES = {
-    "English":    "eng",
+    
     "Luganda":    "lug",
     "Acholi":     "ach",
     "Ateso":      "teo",
@@ -123,7 +123,7 @@ else:
         type=["mp3", "wav", "ogg", "m4a", "aac"],
     )
     audio_lang_name = st.selectbox("Language spoken in audio", list(STT_LANGUAGES.keys()))
-    audio_lang_code = STT_LANGUAGES[audio_lang_name]
+    audio_lang_code = "lug"  # default
 
 target_lang_name = st.selectbox("Translate summary into", list(LANGUAGES.keys()))
 target_lang_code = LANGUAGES[target_lang_name]
@@ -158,7 +158,7 @@ if st.button("▶ Run pipeline", type="primary"):
                 source_text = stt(tmp_path, audio_file.name, audio_lang_code)  # ← fixed
             os.unlink(tmp_path)
 
-            st.subheader("📝 Transcript")
+            st.subheader(" Transcript")
             st.write(source_text)
         else:
             if not text_input.strip():
@@ -166,7 +166,7 @@ if st.button("▶ Run pipeline", type="primary"):
                 st.stop()
             source_text = text_input
 
-        st.subheader("📄 Original Text")
+        st.subheader(" Original Text")
         st.write(source_text)
 
         # Step 2: Summarise
@@ -175,7 +175,7 @@ if st.button("▶ Run pipeline", type="primary"):
                 "You are a summarisation assistant. Summarise the following text concisely in English. Return only the summary.",
                 source_text,
             )
-        st.subheader("📋 Summary (English)")
+        st.subheader(" Summary (English)")
         st.write(summary)
 
         # Step 3: Translate
@@ -184,14 +184,14 @@ if st.button("▶ Run pipeline", type="primary"):
                 f"Translate the following English text into {LANG_NAMES[target_lang_code]}. Return only the translated text.",
                 summary,
             )
-        st.subheader(f"🌍 Translated Summary ({target_lang_name})")
+        st.subheader(f" Translated Summary ({target_lang_name})")
         st.write(translated)
 
         # Step 4: TTS
         with st.spinner("Generating audio… (this can take up to 3 minutes, please wait)"):
             audio_bytes = tts(translated, target_lang_code)
 
-        st.subheader("🔊 Generated Audio")
+        st.subheader(" Generated Audio")
         st.audio(audio_bytes, format="audio/mp3")
         st.download_button("⬇ Download audio", audio_bytes, "summary.mp3", "audio/mp3")
 
