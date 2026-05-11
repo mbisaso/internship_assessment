@@ -1,4 +1,5 @@
 import os
+import subprocess
 import base64
 import tempfile
 import requests
@@ -55,15 +56,40 @@ def get_duration_minutes(path, suffix):
         pass
     return 0.0
 
+def convert_to_wav(input_path, output_path):
+    """Convert any audio format to 16kHz mono wav using ffmpeg."""
+    subprocess.run([
+        "ffmpeg", "-i", input_path,
+        "-ar", "16000", "-ac", "1",
+        "-c:a", "pcm_s16le",
+        output_path, "-y"
+    ], check=True, capture_output=True)
+
 def stt(audio_path, filename, language):
-    with open(audio_path, "rb") as f:
+    # Convert to wav first for best compatibility
+    wav_path = audio_path.replace(os.path.splitext(audio_path)[1], "_converted.wav")
+    try:
+        convert_to_wav(audio_path, wav_path)
+        send_path = wav_path
+        send_name = "audio.wav"
+    except Exception:
+        # If conversion fails, send original
+        send_path = audio_path
+        send_name = filename
+
+    with open(send_path, "rb") as f:
         resp = requests.post(
             f"{BASE_URL}/tasks/stt",
             headers=auth_headers(),
-            files={"audio": (filename, f)},
+            files={"audio": (send_name, f)},
             data={"language": language, "adapter": language},
             timeout=180,
         )
+    
+    # Cleanup converted file
+    if os.path.exists(wav_path):
+        os.unlink(wav_path)
+    
     resp.raise_for_status()
     return resp.json()["audio_transcription"]
 
