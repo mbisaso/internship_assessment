@@ -66,37 +66,43 @@ def convert_to_wav(input_path, output_path):
     ], check=True, capture_output=True)
 
 def stt(audio_path, filename, language):
-    wav_path = audio_path.replace(os.path.splitext(audio_path)[1], "_converted.wav")
+    last_error = None
+    
+    # Try 1: converted wav
+    wav_path = audio_path + "_converted.wav"
     try:
         convert_to_wav(audio_path, wav_path)
-        send_path = wav_path
-        send_name = "audio.wav"
-    except Exception:
-        send_path = audio_path
-        send_name = filename
-
-    last_error = None
-    for attempt in range(3):
-        try:
-            with open(send_path, "rb") as f:
-                resp = requests.post(
-                    f"{BASE_URL}/tasks/stt",
-                    headers=auth_headers(),
-                    files={"audio": (send_name, f)},
-                    data={"language": language, "adapter": language},
-                    timeout=300,
-                )
-            resp.raise_for_status()
-            if os.path.exists(wav_path):
-                os.unlink(wav_path)
+        with open(wav_path, "rb") as f:
+            resp = requests.post(
+                f"{BASE_URL}/tasks/stt",
+                headers=auth_headers(),
+                files={"audio": ("audio.wav", f, "audio/wav")},
+                data={"language": language, "adapter": language},
+                timeout=300,
+            )
+        if resp.ok:
             return resp.json()["audio_transcription"]
-        except Exception as e:
-            last_error = e
-            continue
+        last_error = resp.text
+    except Exception as e:
+        last_error = e
+    finally:
+        if os.path.exists(wav_path):
+            os.unlink(wav_path)
 
-    if os.path.exists(wav_path):
-        os.unlink(wav_path)
-    raise last_error
+    # Try 2: original file as fallback
+    try:
+        with open(audio_path, "rb") as f:
+            resp = requests.post(
+                f"{BASE_URL}/tasks/stt",
+                headers=auth_headers(),
+                files={"audio": (filename, f)},
+                data={"language": language, "adapter": language},
+                timeout=300,
+            )
+        resp.raise_for_status()
+        return resp.json()["audio_transcription"]
+    except Exception as e:
+        raise Exception(f"STT failed on both attempts. Last error: {last_error} / {e}")
 
 def sunflower(system_prompt, user_text):
     resp = requests.post(
