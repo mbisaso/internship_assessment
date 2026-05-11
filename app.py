@@ -20,6 +20,15 @@ LANGUAGES = {
     "Lugbara":    "lgg",
 }
 
+STT_LANGUAGES = {
+    "English":    "eng",
+    "Luganda":    "lug",
+    "Acholi":     "ach",
+    "Ateso":      "teo",
+    "Runyankole": "nyn",
+    "Lugbara":    "lgg",
+}
+
 SPEAKER_IDS = {
     "lug": 248, "ach": 241,
     "teo": 242, "nyn": 243, "lgg": 245,
@@ -77,8 +86,6 @@ def sunflower(system_prompt, user_text):
 
 def tts(text, language):
     speaker_id = SPEAKER_IDS.get(language, 248)
-    
-    # Retry up to 3 times
     last_error = None
     for attempt in range(3):
         try:
@@ -96,17 +103,17 @@ def tts(text, language):
         except Exception as e:
             last_error = e
             continue
-
     raise last_error
 
 # ── UI ────────────────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Sunbird AI Pipeline", page_icon="🌻")
-st.title("🌻 Sunbird AI  Summarise & Translate")
+st.title("🌻 Sunbird AI — Summarise & Translate")
 st.caption("Powered by Sunbird AI's Sunflower LLM and Speech APIs")
 
 input_mode = st.radio("Input type", ["Text", "Audio file"], horizontal=True)
 text_input = ""
 audio_file = None
+audio_lang_code = "eng"  # default
 
 if input_mode == "Text":
     text_input = st.text_area("Paste or type your text here", height=200)
@@ -115,6 +122,8 @@ else:
         "Upload audio (mp3, wav, ogg, m4a, aac — max 5 min)",
         type=["mp3", "wav", "ogg", "m4a", "aac"],
     )
+    audio_lang_name = st.selectbox("Language spoken in audio", list(STT_LANGUAGES.keys()))
+    audio_lang_code = STT_LANGUAGES[audio_lang_name]
 
 target_lang_name = st.selectbox("Translate summary into", list(LANGUAGES.keys()))
 target_lang_code = LANGUAGES[target_lang_name]
@@ -146,10 +155,10 @@ if st.button("▶ Run pipeline", type="primary"):
                 st.stop()
 
             with st.spinner("Transcribing audio…"):
-                source_text = stt(tmp_path, audio_file.name, target_lang_code)
+                source_text = stt(tmp_path, audio_file.name, audio_lang_code)  # ← fixed
             os.unlink(tmp_path)
 
-            st.subheader(" Transcript")
+            st.subheader("📝 Transcript")
             st.write(source_text)
         else:
             if not text_input.strip():
@@ -157,7 +166,7 @@ if st.button("▶ Run pipeline", type="primary"):
                 st.stop()
             source_text = text_input
 
-        st.subheader(" Original Text")
+        st.subheader("📄 Original Text")
         st.write(source_text)
 
         # Step 2: Summarise
@@ -166,7 +175,7 @@ if st.button("▶ Run pipeline", type="primary"):
                 "You are a summarisation assistant. Summarise the following text concisely in English. Return only the summary.",
                 source_text,
             )
-        st.subheader(" Summary (English)")
+        st.subheader("📋 Summary (English)")
         st.write(summary)
 
         # Step 3: Translate
@@ -175,16 +184,16 @@ if st.button("▶ Run pipeline", type="primary"):
                 f"Translate the following English text into {LANG_NAMES[target_lang_code]}. Return only the translated text.",
                 summary,
             )
-        st.subheader(f" Translated Summary ({target_lang_name})")
+        st.subheader(f"🌍 Translated Summary ({target_lang_name})")
         st.write(translated)
 
         # Step 4: TTS
         with st.spinner("Generating audio… (this can take up to 3 minutes, please wait)"):
-           audio_bytes = tts(translated, target_lang_code)
+            audio_bytes = tts(translated, target_lang_code)
 
-        st.subheader(" Generated Audio")
+        st.subheader("🔊 Generated Audio")
         st.audio(audio_bytes, format="audio/mp3")
-        st.download_button(" Download audio", audio_bytes, "summary.mp3", "audio/mp3")
+        st.download_button("⬇ Download audio", audio_bytes, "summary.mp3", "audio/mp3")
 
     except requests.HTTPError as e:
         st.error(f"❌ API error: {e.response.json().get('detail', str(e))}")
