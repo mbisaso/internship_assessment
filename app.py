@@ -1,8 +1,16 @@
+import os
 import base64
+import tempfile
 import requests
 import streamlit as st
+from dotenv import load_dotenv
+from mutagen.mp3 import MP3
+from mutagen.wave import WAVE
 
-BACKEND = "http://localhost:5000"
+load_dotenv()
+
+BASE_URL = "https://api.sunbird.ai"
+TOKEN = os.getenv("SUNBIRD_API_TOKEN")
 
 LANGUAGES = {
     "Luganda":    "lug",
@@ -12,13 +20,80 @@ LANGUAGES = {
     "Lugbara":    "lgg",
 }
 
+SPEAKER_IDS = {
+    "lug": 248, "ach": 241,
+    "teo": 242, "nyn": 243, "lgg": 245,
+}
+
+LANG_NAMES = {
+    "lug": "Luganda", "ach": "Acholi",
+    "teo": "Ateso",   "nyn": "Runyankole", "lgg": "Lugbara",
+}
+
+def auth_headers(json=False):
+    h = {"Authorization": f"Bearer {TOKEN}"}
+    if json:
+        h["Content-Type"] = "application/json"
+    return h
+
+def get_duration_minutes(path, suffix):
+    try:
+        if suffix == ".mp3":
+            return MP3(path).info.length / 60
+        elif suffix == ".wav":
+            return WAVE(path).info.length / 60
+    except Exception:
+        pass
+    return 0.0
+
+def stt(audio_path, filename, language):
+    with open(audio_path, "rb") as f:
+        resp = requests.post(
+            f"{BASE_URL}/tasks/stt",
+            headers=auth_headers(),
+            files={"audio": (filename, f)},
+            data={"language": language, "adapter": language},
+            timeout=180,
+        )
+    resp.raise_for_status()
+    return resp.json()["audio_transcription"]
+
+def sunflower(system_prompt, user_text):
+    resp = requests.post(
+        f"{BASE_URL}/tasks/sunflower_inference",
+        headers=auth_headers(json=True),
+        json={
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user",   "content": user_text},
+            ],
+            "model_type": "qwen",
+            "temperature": 0.3,
+        },
+        timeout=180,
+    )
+    resp.raise_for_status()
+    return resp.json()["content"]
+
+def tts(text, language):
+    resp = requests.post(
+        f"{BASE_URL}/tasks/tts",
+        headers=auth_headers(json=True),
+        json={"text": text, "speaker_id": SPEAKER_IDS.get(language, 248), "temperature": 0.7},
+        timeout=60,
+    )
+    resp.raise_for_status()
+    audio_url = resp.json()["output"]["audio_url"]
+    audio_resp = requests.get(audio_url, timeout=30)
+    audio_resp.raise_for_status()
+    return audio_resp.content
+
+# ── UI ────────────────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Sunbird AI Pipeline", page_icon="🌻")
-st.title("🌻 Sunbird AI — Summarise & Translate")
+st.title("🌻 Sunbird AI  Summarise & Translate")
 st.caption("Powered by Sunbird AI's Sunflower LLM and Speech APIs")
 
-# ── Input switching (Bullet 1) ────────────────────────────────────────────────
 input_mode = st.radio("Input type", ["Text", "Audio file"], horizontal=True)
-
 text_input = ""
 audio_file = None
 
@@ -30,63 +105,77 @@ else:
         type=["mp3", "wav", "ogg", "m4a", "aac"],
     )
 
-# ── Language picker (Bullet 3) ────────────────────────────────────────────────
 target_lang_name = st.selectbox("Translate summary into", list(LANGUAGES.keys()))
 target_lang_code = LANGUAGES[target_lang_name]
 
-# ── Run pipeline ──────────────────────────────────────────────────────────────
 if st.button("▶ Run pipeline", type="primary"):
+    try:
+        source_text = ""
 
-    if input_mode == "Audio file":
-        if not audio_file:
-            st.error("Please upload an audio file.")
-            st.stop()
+        # Step 1: STT
+        if input_mode == "Audio file":
+            if not audio_file:
+                st.error("Please upload an audio file.")
+                st.stop()
 
-        with st.spinner("Running full pipeline… (this may take a minute)"):
-            resp = requests.post(
-                f"{BACKEND}/run",
-                data={"input_mode": "audio", "target_language": target_lang_code},
-                files={"audio": (audio_file.name, audio_file.getvalue())},
-                timeout=300,
+            suffix = os.path.splitext(audio_file.name)[1].lower()
+            allowed = {".mp3", ".wav", ".ogg", ".m4a", ".aac"}
+            if suffix not in allowed:
+                st.error(f"Unsupported file type: {suffix}")
+                st.stop()
+
+            with tempfile.NamedTemporaryFile(delete=False, suffix=suffix) as tmp:
+                tmp.write(audio_file.getvalue())
+                tmp_path = tmp.name
+
+            duration = get_duration_minutes(tmp_path, suffix)
+            if duration > 5:
+                os.unlink(tmp_path)
+                st.error(f"Audio is {duration:.1f} min long. Maximum is 5 minutes.")
+                st.stop()
+
+            with st.spinner("Transcribing audio…"):
+                source_text = stt(tmp_path, audio_file.name, target_lang_code)
+            os.unlink(tmp_path)
+
+            st.subheader(" Transcript")
+            st.write(source_text)
+        else:
+            if not text_input.strip():
+                st.error("Please enter some text.")
+                st.stop()
+            source_text = text_input
+
+        st.subheader(" Original Text")
+        st.write(source_text)
+
+        # Step 2: Summarise
+        with st.spinner("Summarising…"):
+            summary = sunflower(
+                "You are a summarisation assistant. Summarise the following text concisely in English. Return only the summary.",
+                source_text,
             )
-    else:
-        if not text_input.strip():
-            st.error("Please enter some text.")
-            st.stop()
+        st.subheader(" Summary (English)")
+        st.write(summary)
 
-        with st.spinner("Running full pipeline… (this may take a minute)"):
-            resp = requests.post(
-                f"{BACKEND}/run",
-                data={
-                    "input_mode": "text",
-                    "text": text_input,
-                    "target_language": target_lang_code,
-                },
-                timeout=400,
+        # Step 3: Translate
+        with st.spinner(f"Translating to {target_lang_name}…"):
+            translated = sunflower(
+                f"Translate the following English text into {LANG_NAMES[target_lang_code]}. Return only the translated text.",
+                summary,
             )
+        st.subheader(f" Translated Summary ({target_lang_name})")
+        st.write(translated)
 
-    data = resp.json()
+        # Step 4: TTS
+        with st.spinner("Generating audio…"):
+            audio_bytes = tts(translated, target_lang_code)
 
-    # Bullet 5: surface API errors clearly
-    if not resp.ok:
-        st.error(f"❌ Error: {data.get('error', 'Unknown error')}")
-        st.stop()
+        st.subheader(" Generated Audio")
+        st.audio(audio_bytes, format="audio/mp3")
+        st.download_button(" Download audio", audio_bytes, "summary.mp3", "audio/mp3")
 
-    # Bullet 4: show all intermediate results
-    if "transcript" in data:
-        st.subheader(" Transcript")
-        st.write(data["transcript"])
-
-    st.subheader(" Original Text")
-    st.write(data["original_text"])
-
-    st.subheader(" Summary (English)")
-    st.write(data["summary"])
-
-    st.subheader(f"Translated Summary ({target_lang_name})")
-    st.write(data["translated_text"])
-
-    st.subheader("Generated Audio")
-    audio_bytes = base64.b64decode(data["audio_b64"])
-    st.audio(audio_bytes, format="audio/mp3")
-    st.download_button("⬇ Download audio", audio_bytes, "summary.mp3", "audio/mp3")
+    except requests.HTTPError as e:
+        st.error(f"❌ API error: {e.response.json().get('detail', str(e))}")
+    except Exception as e:
+        st.error(f"❌ Error: {str(e)}")
