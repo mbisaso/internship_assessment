@@ -80,7 +80,7 @@ def tts(text, language):
         f"{BASE_URL}/tasks/tts",
         headers=auth_headers(json=True),
         json={"text": text, "speaker_id": SPEAKER_IDS.get(language, 248), "temperature": 0.7},
-        timeout=60,
+        timeout=120,
     )
     resp.raise_for_status()
     audio_url = resp.json()["output"]["audio_url"]
