@@ -76,17 +76,28 @@ def sunflower(system_prompt, user_text):
     return resp.json()["content"]
 
 def tts(text, language):
-    resp = requests.post(
-        f"{BASE_URL}/tasks/tts",
-        headers=auth_headers(json=True),
-        json={"text": text, "speaker_id": SPEAKER_IDS.get(language, 248), "temperature": 0.7},
-        timeout=120,
-    )
-    resp.raise_for_status()
-    audio_url = resp.json()["output"]["audio_url"]
-    audio_resp = requests.get(audio_url, timeout=30)
-    audio_resp.raise_for_status()
-    return audio_resp.content
+    speaker_id = SPEAKER_IDS.get(language, 248)
+    
+    # Retry up to 3 times
+    last_error = None
+    for attempt in range(3):
+        try:
+            resp = requests.post(
+                f"{BASE_URL}/tasks/tts",
+                headers=auth_headers(json=True),
+                json={"text": text, "speaker_id": speaker_id, "temperature": 0.7},
+                timeout=180,
+            )
+            resp.raise_for_status()
+            audio_url = resp.json()["output"]["audio_url"]
+            audio_resp = requests.get(audio_url, timeout=60)
+            audio_resp.raise_for_status()
+            return audio_resp.content
+        except Exception as e:
+            last_error = e
+            continue
+
+    raise last_error
 
 # ── UI ────────────────────────────────────────────────────────────────────────
 st.set_page_config(page_title="Sunbird AI Pipeline", page_icon="🌻")
@@ -168,8 +179,8 @@ if st.button("▶ Run pipeline", type="primary"):
         st.write(translated)
 
         # Step 4: TTS
-        with st.spinner("Generating audio…"):
-            audio_bytes = tts(translated, target_lang_code)
+        with st.spinner("Generating audio… (this can take up to 3 minutes, please wait)"):
+           audio_bytes = tts(translated, target_lang_code)
 
         st.subheader(" Generated Audio")
         st.audio(audio_bytes, format="audio/mp3")
