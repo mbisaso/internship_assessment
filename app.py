@@ -66,32 +66,37 @@ def convert_to_wav(input_path, output_path):
     ], check=True, capture_output=True)
 
 def stt(audio_path, filename, language):
-    # Convert to wav first for best compatibility
     wav_path = audio_path.replace(os.path.splitext(audio_path)[1], "_converted.wav")
     try:
         convert_to_wav(audio_path, wav_path)
         send_path = wav_path
         send_name = "audio.wav"
     except Exception:
-        # If conversion fails, send original
         send_path = audio_path
         send_name = filename
 
-    with open(send_path, "rb") as f:
-        resp = requests.post(
-            f"{BASE_URL}/tasks/stt",
-            headers=auth_headers(),
-            files={"audio": (send_name, f)},
-            data={"language": language, "adapter": language},
-            timeout=180,
-        )
-    
-    # Cleanup converted file
+    last_error = None
+    for attempt in range(3):
+        try:
+            with open(send_path, "rb") as f:
+                resp = requests.post(
+                    f"{BASE_URL}/tasks/stt",
+                    headers=auth_headers(),
+                    files={"audio": (send_name, f)},
+                    data={"language": language, "adapter": language},
+                    timeout=300,
+                )
+            resp.raise_for_status()
+            if os.path.exists(wav_path):
+                os.unlink(wav_path)
+            return resp.json()["audio_transcription"]
+        except Exception as e:
+            last_error = e
+            continue
+
     if os.path.exists(wav_path):
         os.unlink(wav_path)
-    
-    resp.raise_for_status()
-    return resp.json()["audio_transcription"]
+    raise last_error
 
 def sunflower(system_prompt, user_text):
     resp = requests.post(
@@ -180,8 +185,8 @@ if st.button("▶ Run pipeline", type="primary"):
                 st.error(f"Audio is {duration:.1f} min long. Maximum is 5 minutes.")
                 st.stop()
 
-            with st.spinner("Transcribing audio…"):
-                source_text = stt(tmp_path, audio_file.name, audio_lang_code)  # ← fixed
+            with st.spinner("Transcribing audio… (may take 1-5 minutes on first request)"):
+             source_text = stt(tmp_path, audio_file.name, audio_lang_code)
             os.unlink(tmp_path)
 
             st.subheader(" Transcript")
